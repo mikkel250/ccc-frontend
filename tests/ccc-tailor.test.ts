@@ -631,6 +631,21 @@ describe("tailorOnDemand", () => {
     }
   });
 
+  it("maps a blank or non-string upstream error to the generic client error", async () => {
+    for (const errorField of [null, "", "   ", 42, { detail: "internal" }] as const) {
+      const result = await tailorOnDemand("Senior engineer JD", {
+        apiUrl: "http://ccc.test",
+        apiKey: "secret-key-value",
+        fetchImpl: async () => Response.json({ error: errorField }, { status: 422 }),
+      });
+      assert.equal(result.ok, false);
+      if (!result.ok) {
+        assert.equal(result.status, 422);
+        assert.equal(result.error, GENERIC_ERROR);
+      }
+    }
+  });
+
   it("maps CCC 429 Retry-After to retryAfterSeconds", async () => {
     const result = await tailorOnDemand("Senior engineer JD", {
       apiUrl: "http://ccc.test",

@@ -8,6 +8,7 @@ import {
   BODY_READ_TIMEOUT,
   BODY_READ_TIMEOUT_MS,
   BODY_TOO_LARGE,
+  CLIENT_FETCH_TIMEOUT_MS,
   GENERIC_ERROR,
   INVALID_JSON,
   MAX_CCC_FETCH_TIMEOUT_MS,
@@ -244,6 +245,12 @@ describe("POST /api/tailor", () => {
     const routeMs = maxDuration * 1000;
     const headroomMs = 5_000;
     assert.ok(BODY_READ_TIMEOUT_MS + MAX_CCC_FETCH_TIMEOUT_MS <= routeMs - headroomMs);
+  });
+
+  it("keeps the browser tailor deadline above the route budget", () => {
+    const routeMs = maxDuration * 1000;
+    assert.ok(CLIENT_FETCH_TIMEOUT_MS > routeMs);
+    assert.ok(CLIENT_FETCH_TIMEOUT_MS > BODY_READ_TIMEOUT_MS + MAX_CCC_FETCH_TIMEOUT_MS);
   });
 
   it("rejects a body over BODY_MAX_BYTES with 413 and does not call CCC", async () => {

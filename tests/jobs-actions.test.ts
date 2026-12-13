@@ -88,6 +88,17 @@ describe("job action form data", () => {
     assert.equal(db.rows.length, 0);
   });
 
+  it("rejects unsafe update URLs through server actions", async () => {
+    const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
+    const badUrl = new FormData();
+    badUrl.set("id", "a1");
+    badUrl.set("url", "javascript:alert(1)");
+    assert.deepEqual(await updateJobAction(badUrl, depsFor(db)), {
+      error: "Check the company, title, URL, and notes.",
+    });
+    assert.equal(db.rows[0]?.url, "https://jobs.example/a");
+  });
+
   it("clears url and notes only when those fields are present", async () => {
     const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
     const clear = new FormData();
@@ -133,6 +144,22 @@ describe("job action form data", () => {
 });
 
 describe("runJobAction rate limit", () => {
+  it("does not revalidate when the action body returns an error", async () => {
+    let revalidated = 0;
+    const result = await runJobAction(
+      async () => ({ ok: false, error: "Check the company, title, URL, and notes." }),
+      {
+        requireUserId: async () => "user-a",
+        consume: () => ({ ok: true }),
+        revalidate: () => {
+          revalidated += 1;
+        },
+      }
+    );
+    assert.deepEqual(result, { error: "Check the company, title, URL, and notes." });
+    assert.equal(revalidated, 0);
+  });
+
   it("returns an error without running the DAL when the jobs bucket is exhausted", async () => {
     const store = createRateLimitStore();
     const consume = (key: string) => consumeRateLimit(key, tight, { store });
