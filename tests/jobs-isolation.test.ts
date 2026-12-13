@@ -644,6 +644,36 @@ describe("jobs isolation", () => {
     );
   });
 
+  it("allocates interview position from the row seen in the transaction when status already moved to offer", async () => {
+    const db = createMemoryStore([
+      seedJob({ id: "a1", userId: "user-a", status: "applied", position: 0 }),
+    ]);
+    const runTransaction = db.$transaction.bind(db);
+    db.$transaction = async (run) =>
+      runTransaction(async (tx) => {
+        const row = db.rows.find((job) => job.id === "a1");
+        if (row?.status === "applied") {
+          row.status = "offer";
+          row.position = 0;
+        }
+        if (!db.rows.some((job) => job.id === "i1")) {
+          db.rows.push(
+            seedJob({ id: "i1", userId: "user-a", status: "interview", position: 0 })
+          );
+        }
+        return run(tx);
+      });
+
+    const result = await updateJob("user-a", "a1", { status: "interview" }, { db });
+
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.job.status, "interview");
+      assert.equal(result.job.position, 1);
+    }
+    assert.notEqual(db.rows.find((row) => row.id === "a1")?.status, "offer");
+  });
+
   it("moves a card to a new column at the next position", async () => {
     const db = createMemoryStore([
       seedJob({ id: "a1", userId: "user-a", status: "applied", position: 0 }),
