@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createJobAction, moveJobAction, updateJobAction } from "../app/actions/jobs";
+import {
+  createJobAction,
+  deleteJobAction,
+  moveJobAction,
+  updateJobAction,
+} from "../app/actions/jobs";
 import { runJobAction } from "../lib/job-actions";
 import { formatSafeLog, type SafeLogEvent } from "../lib/safe-log";
 import type { JobRecord, JobStatus } from "../lib/jobs";
@@ -118,6 +123,16 @@ describe("job action form data", () => {
       error: "Job is required.",
     });
     assert.equal(db.rows[0]?.title, "Keep me");
+  });
+
+  it("deletes a job for the signed-in user", async () => {
+    const db = createMemoryStore([
+      seedJob({ id: "a1", userId: "user-a" }),
+      seedJob({ id: "a2", userId: "user-a", company: "Beta", title: "PM" }),
+    ]);
+    assert.equal(await deleteJobAction("a1", depsFor(db)), undefined);
+    assert.equal(db.rows.length, 1);
+    assert.equal(db.rows[0]?.id, "a2");
   });
 
   it("moves a card to a known column and rejects an unknown status", async () => {
