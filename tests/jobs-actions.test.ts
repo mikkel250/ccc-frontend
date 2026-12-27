@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createJobAction, moveJobAction, updateJobAction } from "../app/actions/jobs";
+import {
+  createJobAction,
+  deleteJobAction,
+  moveJobAction,
+  updateJobAction,
+} from "../app/actions/jobs";
 import { runJobAction } from "../lib/job-actions";
 import { formatSafeLog, type SafeLogEvent } from "../lib/safe-log";
 import type { JobRecord, JobStatus } from "../lib/jobs";
@@ -130,6 +135,16 @@ describe("job action form data", () => {
     assert.deepEqual(rejected, { error: "Choose a valid column." });
     assert.equal(db.rows[0]?.status, "interview");
   });
+
+  it("deletes the caller's job and reports a missing id", async () => {
+    const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
+    assert.equal(await deleteJobAction("a1", depsFor(db)), undefined);
+    assert.equal(db.rows.length, 0);
+
+    assert.deepEqual(await deleteJobAction("missing", depsFor(db)), {
+      error: "Job not found.",
+    });
+  });
 });
 
 describe("runJobAction rate limit", () => {
@@ -242,6 +257,35 @@ describe("runJobAction rate limit", () => {
 });
 
 describe("runJobAction unexpected failures", () => {
+  it("returns a domain error without revalidating", async () => {
+    let revalidated = 0;
+    const result = await runJobAction(
+      async () => ({ ok: false, error: "Job not found." }),
+      {
+        requireUserId: async () => "user-a",
+        consume: () => ({ ok: true }),
+        revalidate: () => {
+          revalidated += 1;
+        },
+      }
+    );
+    assert.deepEqual(result, { error: "Job not found." });
+    assert.equal(revalidated, 0);
+  });
+
+  it("revalidates the board after a successful mutation", async () => {
+    let revalidated = 0;
+    const result = await runJobAction(async () => ({ ok: true }), {
+      requireUserId: async () => "user-a",
+      consume: () => ({ ok: true }),
+      revalidate: () => {
+        revalidated += 1;
+      },
+    });
+    assert.equal(result, undefined);
+    assert.equal(revalidated, 1);
+  });
+
   it("returns the unavailable string without running when the limiter has no store", async () => {
     let ran = 0;
     const result = await runJobAction(

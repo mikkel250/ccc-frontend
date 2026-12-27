@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { JOB_STATUSES } from "../lib/jobs";
+import { JOB_STATUSES, isJobStatus } from "../lib/jobs";
 import { publicRegistrationAllowed, registrationIsOpen } from "../lib/registration";
 
 describe("Job Prisma schema", () => {
@@ -26,6 +26,16 @@ describe("Job Prisma schema", () => {
     const claimModel = schema.match(/model RegistrationClaim \{[\s\S]*?\n\}/)?.[0] ?? "";
     assert.match(claimModel, /^\s*id\s+Int\s+@id$/m);
     assert.match(claimModel, /@@map\("registration_claim"\)/);
+  });
+});
+
+describe("isJobStatus", () => {
+  it("accepts board column values and rejects unknown strings", () => {
+    for (const status of JOB_STATUSES) {
+      assert.equal(isJobStatus(status), true);
+    }
+    assert.equal(isJobStatus("wishlist"), false);
+    assert.equal(isJobStatus(""), false);
   });
 });
 
