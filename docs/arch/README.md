@@ -15,22 +15,26 @@ Frontend + BFF for CCC on-demand tailor.
 - Root layout ships a skip-to-content link targeting `#main-content`. Layout-backed pages put that id on `<main>` with `tabIndex={-1}`. `:focus-visible` uses a `--foreground` outline plus `--background` box-shadow in `app/globals.css` so filled primary buttons stay visible in light and dark mode.
 - Gmail / inbox worker is out of scope (companion CCC).
 
-## Layout (M1)
+## Layout
 
 ```
 app/
-  page.tsx              # tailor form page
-  skip-to-content.tsx   # skip link targeting #main-content
-  tailor-form.tsx       # client form + download / reply display
-  error.tsx             # route error boundary
-  global-error.tsx      # root error boundary
-  api/
-    tailor/route.ts     # BFF route
-    lib/ccc-tailor.ts   # CCC client + client-safe errors
+  page.tsx, tailor-form.tsx          # on-demand tailor UI
+  board/page.tsx, board/kanban-board.tsx
+  login/, register/, sign-out-button.tsx
+  actions/jobs.ts                    # job server actions
+  api/tailor/route.ts, api/auth/[...all]/route.ts
+  api/lib/ccc-tailor.ts, tailor-post.ts
+  api/health/route.ts                # unauthenticated liveness
+  skip-to-content.tsx                # skip link targeting #main-content
+  error.tsx, global-error.tsx, layout.tsx
 lib/
-  safe-log.ts           # JSON logs with secret redaction
-tests/
-  ccc-tailor.test.ts    # mocked CCC
+  auth.ts, auth-client.ts, session.ts, registration.ts
+  jobs.ts, job-actions.ts, prisma.ts, rate-limit.ts
+  safe-log.ts, security-headers.ts
+middleware.ts                        # cookie gate on /, /board/*
+prisma/schema.prisma
+tests/                               # node:test (mocked CCC, no live DB in unit runs)
 ```
 
 ## Related
