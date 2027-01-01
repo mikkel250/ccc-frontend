@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { config, middleware } from "../middleware";
 
@@ -36,4 +37,15 @@ describe("middleware", () => {
   it("matches /board and nested board paths", () => {
     assert.deepEqual(config.matcher, ["/", "/board", "/board/:path*"]);
   });
+
+  it("gates board pages and leaves API routes, including /api/health, alone", () => {
+    const gated = (path: string) => unstable_doesMiddlewareMatch({ config, url: `http://localhost${path}` });
+    for (const path of ["/", "/board", "/board/a1"]) {
+      assert.equal(gated(path), true, path);
+    }
+    for (const path of ["/api/health", "/api/tailor", "/api/auth/session", "/login"]) {
+      assert.equal(gated(path), false, path);
+    }
+  });
 });
+
