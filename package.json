@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
-    "better-auth": "1.7.25",
+    "better-auth": "1.7.32",
     "next": "15.5.29",
     "prisma": "^6.19.3",
     "react": "19.3.1",
@@ -27,7 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@better-auth/memory-adapter": "1.7.25",
+    "@better-auth/memory-adapter": "1.7.32",
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/js-yaml": "^4.0.9",
