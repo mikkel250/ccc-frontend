@@ -595,6 +595,37 @@ describe("kanban board", { concurrency: 1 }, () => {
     }
   });
 
+  it("ignores a tampered column value that is not a job status", async () => {
+    const calls: string[] = [];
+    const view = await render(
+      createElement(KanbanBoard, {
+        jobs: [sampleJob],
+        actions: {
+          moveJob: async (jobId, status: JobStatus) => {
+            calls.push(`move:${jobId}:${status}`);
+            return undefined;
+          },
+        },
+      })
+    );
+    try {
+      const select = view.container.querySelector("select");
+      assert.ok(select instanceof HTMLSelectElement);
+      const rogue = document.createElement("option");
+      rogue.value = "wishlist";
+      rogue.textContent = "Wishlist";
+      select.appendChild(rogue);
+      select.value = "wishlist";
+      await act(async () => {
+        select.dispatchEvent(new window.Event("change", { bubbles: true }));
+      });
+      assert.deepEqual(calls, []);
+      assert.equal(select.value, "applied");
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("resets the create form only after the add succeeds", async () => {
     const view = await render(
       createElement(KanbanBoard, {
