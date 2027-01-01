@@ -113,6 +113,16 @@ must_fail 'shellcheck file floor' '^shellcheck: expected at least [0-9]+ files$'
 must_fail 'trivy target floor' '^trivy: expected at least [0-9]+ targets$' scan trivy
 must_fail 'semgrep file floor' '^semgrep: expected at least [0-9]+ files$' scan semgrep
 must_fail 'zizmor workflow floor' '^zizmor: expected at least [0-9]+ workflow files$' scan zizmor
+# The export must not depend on timing: this tar still has output to write after
+# the end of an archive it sends to a pipe, as on a busy machine, where the
+# reader may have exited by then.
+slow=$tmp/slow
+mkdir "$slow"
+printf '#!/bin/sh\n"%s" "$@" || exit\n[ "$1 $2" != "-cf -" ] || { sleep 1; exec dd if=/dev/zero bs=512 count=1 2>/dev/null; }\n' \
+  "$(command -v tar)" > "$slow/tar"
+chmod +x "$slow/tar"
+must_fail 'export with a slow archive writer' '^shellcheck: expected at least [0-9]+ files$' \
+  env PATH="$slow:$PATH" bash scripts/security/scan.sh shellcheck
 
 # The same tree with enough in it to clear the count floors, so that only the
 # floor named below can fail the scan: a lockfile with nothing to report that

@@ -110,7 +110,10 @@ make_tree() {
   ((linked == 0)) || return 1
   report export "$work/paths" || return 1
   mkdir "$work/tree" || return 1
-  COPYFILE_DISABLE=1 tar -cf - --null -T "$work/paths" | tar -xf - -C "$work/tree" || return 1
+  # Not a pipe: the reader can exit at the end-of-archive marker while the
+  # writer is still padding its last record, which fails the export at random.
+  COPYFILE_DISABLE=1 tar -cf "$work/tree.tar" --null -T "$work/paths" || return 1
+  tar -xf "$work/tree.tar" -C "$work/tree" || return 1
   tree=$work/tree
 }
 
