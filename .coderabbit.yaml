@@ -276,7 +276,7 @@ reviews:
       instructions: |-
         Tests are in review scope. Review them as verification, not filler.
 
-        `npm test` is `tsx --test tests/**/*.test.ts` with `node:test` and
+        `npm test` is `tsx --test "tests/**/*.test.ts"` with `node:test` and
         `node:assert/strict`. Do not add Jest, Vitest, or Sinon.
         Inject deps (`fetchImpl`, `TailorPostDeps`, `JobDeps`, session
         lookups). Do not require live Postgres, CCC, or an LLM.
@@ -300,7 +300,7 @@ reviews:
         Next 15 App Router, React 19, Tailwind 4.
 
         `build` is `prisma generate && next build --turbopack`. `postinstall`
-        is `prisma generate`. `test` is `tsx --test tests/**/*.test.ts`.
+        is `prisma generate`. `test` is `tsx --test "tests/**/*.test.ts"`.
         Do not silently change `test`, `lint`, `build`, or `start`.
 
         Postgres is local Docker Compose: image `postgres:16`, published on
