@@ -259,9 +259,10 @@ token() {
   printf '%s%s' "$t" "$(rand 36)"
 }
 t_commit=$(token) t_merge=$(token) t_example=$(token) t_trivy=$(token) t_ignored=$(token)
-# A key value for generic-api-key. That rule skips a value containing a word on
-# its stoplist, which these characters cannot spell.
-t_key=$(rand 40 'QXZJKV0-9')
+# The 22 distinct characters keep entropy above 3.5 bits/character even if
+# all 10 random characters repeat. Avoid stopwords and runs of X or zero.
+generic_key() { printf 'QXZJKVqxzjkv9753186420%s' "$(rand 10 'QZJKVqzjkv')"; }
+t_key=$(generic_key)
 
 mkdir zz-selftest
 # Gitleaks: a token added only while resolving a merge conflict.
@@ -288,8 +289,8 @@ key_line=$(wc -l < .env.example | tr -d ' ')
 
 # New keys at and immediately after both historical fixture coordinates.
 # Prepend in the throwaway clone; the health test only exists on some refs.
-t_fixture=$(rand 64 'QXZJKVqxzjkv0-9')
-t_adjacent=$(rand 64 'QXZJKVqxzjkv0-9')
+t_fixture=$(generic_key)
+t_adjacent=$(generic_key)
 plant_fixture_keys() {
   local path=$1 line=$2
   {
