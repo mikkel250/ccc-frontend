@@ -125,6 +125,16 @@ describe("job action form data", () => {
     assert.equal(db.rows[0]?.title, "Keep me");
   });
 
+  it("deletes a job for the signed-in user", async () => {
+    const db = createMemoryStore([
+      seedJob({ id: "a1", userId: "user-a" }),
+      seedJob({ id: "a2", userId: "user-a", company: "Beta", title: "PM" }),
+    ]);
+    assert.equal(await deleteJobAction("a1", depsFor(db)), undefined);
+    assert.equal(db.rows.length, 1);
+    assert.equal(db.rows[0]?.id, "a2");
+  });
+
   it("moves a card to a known column and rejects an unknown status", async () => {
     const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
     assert.equal(await moveJobAction("a1", "interview", depsFor(db)), undefined);

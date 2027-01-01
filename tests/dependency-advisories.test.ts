@@ -132,6 +132,22 @@ describe("patched advisory floors", () => {
     );
   });
 
+  it("pins better-auth and the memory adapter to the same exact release", () => {
+    const betterAuth = requireVersion(pkg.dependencies?.["better-auth"], "better-auth package.json");
+    const memoryAdapter = requireVersion(
+      pkg.devDependencies?.["@better-auth/memory-adapter"],
+      "@better-auth/memory-adapter package.json"
+    );
+    assert.equal(
+      betterAuth,
+      memoryAdapter,
+      `better-auth (${betterAuth}) and @better-auth/memory-adapter (${memoryAdapter}) must match`
+    );
+    const lock = readLockfile();
+    assert.equal(lockVersion(lock, "better-auth"), lockVersion(lock, "@better-auth/memory-adapter"));
+    assert.equal(installedVersion("better-auth"), installedVersion("@better-auth/memory-adapter"));
+  });
+
   it("pins better-auth packages to a patched 1.7 release", () => {
     const betterAuth = pkg.dependencies?.["better-auth"] ?? "";
     const memoryAdapter = pkg.devDependencies?.["@better-auth/memory-adapter"] ?? "";
