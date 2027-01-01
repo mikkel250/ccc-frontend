@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
     "test": "tsx --test \"tests/**/*.test.ts\"",
-    "test:db": "tsx --test tests/*.integration.ts"
+    "test:db": "tsx --test tests/*.integration.ts",
+    "security": "bash scripts/security/scan.sh",
+    "security:selftest": "bash scripts/security/selftest.sh"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -45,5 +47,14 @@
     "prisma@6.19.3": true,
     "@prisma/engines@6.19.3": true,
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.3",
+      "effect": "3.22.6"
+    },
+    "next": {
+      "postcss": "8.5.28"
+    }
   }
 }

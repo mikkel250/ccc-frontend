@@ -150,7 +150,20 @@ npm run typecheck
 
 # Build
 npm run build
+
+# Security (once: brew install gitleaks trivy semgrep zizmor shellcheck)
+npm run security
+npm run security:selftest  # runs against committed HEAD
 ```
+
+## Security scans
+
+`npm run security` runs what the `scan (...)` jobs run. Details, pinned tools and the list of exceptions are in [`docs/test/security-scans.md`](docs/test/security-scans.md).
+
+- **Fix what a scanner finds.** Add an ignore or allowlist entry only for a false positive you have verified, as narrow as the tool allows, with the reason and date written next to it and a row in that doc.
+- **Never remove a scanner, lower a coverage floor or raise a severity threshold to pass.**
+- **A real secret found in git history** is not printed, allowlisted or rewritten away. Report its rule id, file, commit and kind of credential to the owner for rotation.
+- **Scanner output is public in CI.** Don't paste a matched secret or code line into a commit, PR, issue or doc.
 
 ## Coding Practices
 

@@ -1,9 +1,28 @@
+# Version updates for what CI pins: workflow actions, npm packages, and the
+# Semgrep and zizmor requirements files. A new release waits 7 days before it
+# is proposed. gitleaks, Trivy and shellcheck are pinned in
+# scripts/security/tools.lock, which Dependabot cannot read: update those with
+# scripts/security/update-tools.sh (docs/test/security-scans.md).
 version: 2
 updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
   - package-ecosystem: npm
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -11,3 +30,12 @@ updates:
         versions: [">=1.8.0-0"]
       - dependency-name: "@better-auth/memory-adapter"
         versions: [">=1.8.0-0"]
+  - package-ecosystem: pip
+    directory: /scripts/security/requirements
+    schedule:
+      interval: monthly
+    groups:
+      scanners:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
