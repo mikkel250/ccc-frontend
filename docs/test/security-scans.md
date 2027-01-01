@@ -6,15 +6,17 @@ Five scanners run on every pull request, on every push to `main`, every Monday, 
 
 | Scanner | Covers | Fails when |
 | --- | --- | --- |
-| shellcheck | Tracked `*.sh` files and extensionless files with a `sh` or `bash` shebang (`-S warning -x`) | Any warning or error; fewer than 4 shell files |
-| gitleaks | Secrets in the full git history of every ref, including what each merge changed (`--log-opts="--all --diff-merges=first-parent"`, `--redact`) | Any finding; a shallow clone; no commits scanned |
+| shellcheck | Tracked `*.sh` files and extensionless files with a `sh` or `bash` shebang (`-S warning -x --norc`) | Any warning or error; fewer than 4 shell files |
+| gitleaks | Secrets in the full git history of every ref, including what each merge changed (`--log-opts="--all --text --diff-merges=first-parent"`, `--redact`, `--ignore-gitleaks-allow`) | Any finding; a shallow clone; no commits scanned; a `.gitleaksignore` in the repo root |
 | Trivy | `trivy fs` with `--scanners vuln,misconfig,secret --severity HIGH,CRITICAL --include-dev-deps`: known vulnerabilities in `package-lock.json`, development dependencies included, misconfigured Dockerfiles and similar files, secrets in files | Any finding; no targets; `package-lock.json` not among the targets |
-| Semgrep | Registry rules chosen for the languages present (`--config auto`), over every file including `tests/`, with no file size limit (`--max-target-bytes 0`) | Any finding; any scan error such as a file it could not parse; fewer than 125 files; nothing scanned under `tests/` |
+| Semgrep | Registry rules chosen for the languages present (`--config auto`), over every file including `tests/`, with no file size limit (`--max-target-bytes 0`) and `nosemgrep` comments ignored (`--disable-nosem`) | Any finding; any scan error such as a file it could not parse; fewer than 125 files; nothing scanned under `tests/`; an exported file that was not scanned |
 | zizmor | GitHub Actions workflows under `.github`. `--strict-collection`, so an input it cannot parse is not skipped. With `GH_TOKEN` set it also runs its online audits; without it, `--offline` | Any finding; a file it cannot parse; fewer than 2 workflow files |
 
 The numbers are coverage floors. A scanner that scanned nothing would otherwise pass, so each scan must cover at least what the repo is known to contain. The floors are `FLOORS` in `scripts/security/scan-report.mjs`. Raise one when the repo grows; lowering one needs the same care as an exception (below). A scanner report with an expected field missing or of the wrong type fails the scan too.
 
-`.semgrepignore` replaces Semgrep's default ignore list, which skips test directories. It is empty on purpose.
+`.semgrepignore` replaces Semgrep's default ignore list, which skips test directories. It is empty on purpose. Every exported file must be in Semgrep's scanned list; the one file allowed to be missing is `app/favicon.ico`, a binary image (verified 2027-01-01, `SEMGREP_UNSCANNED` in `scan-report.mjs`). A new binary file fails the scan by name until it is added there and here.
+
+No scanner loads a config file it finds by itself: shellcheck runs with `--norc`, Trivy with `--config '' --secret-config ''` (no `trivy.yaml` or `trivy-secret.yaml`) and zizmor with `--no-config` (no `.github/zizmor.yml`).
 
 ## Run locally
 
@@ -39,7 +41,7 @@ CI logs for this repo are public, so the scans print as little as possible.
 - A finding is printed as rule id, severity, file and line. Matched text, code lines, scanner messages and raw scanner JSON are never printed. `scripts/security/scan-report.mjs` does the printing, and `tests/scan-report.test.ts` checks it.
 - gitleaks always runs with `--redact`.
 - shellcheck, Trivy, Semgrep and zizmor never read the working tree. They read a temporary copy of the tracked files plus untracked files that are not ignored (`git ls-files --cached --others --exclude-standard`). `.env`, `secrets/`, `tmp/` and `node_modules/` are ignored, so they are not copied. If a `.env` file or a `secrets/` path is in the list anyway, the scan refuses to run. It also refuses if any part of a listed path is a symlink, so nothing outside the tree can be copied in under a repo path.
-- When a scanner itself breaks (network error, crash), the last 20 lines of its error output are printed so the failure can be diagnosed.
+- When a scanner itself breaks (network error, crash, bad config), its error output is not printed, because it can quote a matched value. The log has the tool name, its exit code and the command to run locally to see the error. For a workflow zizmor cannot load, it also names the file.
 - Semgrep's `--config auto` requires metrics to be on. Semgrep's metrics documentation lists source code under "Data NOT collected ever", and file names, commit data and finding details as never sent with metrics. What is sent: tool version, timings, file and rule counts, hashes of the project name and of rules, and the name of the registry ruleset. See <https://semgrep.dev/docs/metrics>.
 
 To see the detail behind a finding, run that scanner yourself on the file. Don't paste a match into a commit, PR, issue or doc.
@@ -89,8 +91,8 @@ After any pin change: read the diff, `brew upgrade` the tool so your local versi
 `scripts/security/selftest.sh` proves the scans fail closed. In a throwaway clone it:
 
 1. Runs every scanner on the clean clone. If one already fails there, each plant must still add a finding the clean run did not have.
-2. Forces every floor: a tree with too few shell scripts, Trivy targets, files and workflows; a clean lockfile that is not the repo's own; source files with no `tests/`; a file Semgrep cannot parse; a workflow zizmor cannot parse; a repository with no commits; a shallow clone; a tracked `.env` and `secrets/` file; a symlinked directory and a symlinked file; each tool missing from `PATH`; a tool at an unpinned version with `CI=true`; a scanner report with missing or mistyped fields; and `update-tools.sh` with a compiler that fails, which must change neither pin file.
-3. Plants one problem per scanner (four for Trivy: a vulnerable lockfile entry, a vulnerable development dependency, a Dockerfile that runs as root, a secret) and requires each scanner to fail and name its plant. One Semgrep plant is under `tests/`, another in a file over Semgrep's default size limit. One gitleaks plant exists only in a merge resolution, and two are in `.env.example` (a token in a comment and a key assignment). New random keys in both fixture paths at the historical line and the following line must all be reported with the new commit. It also checks that no planted secret and no ignored private file appears in the output.
+2. Forces every floor and failure: a tree with too few shell scripts, Trivy targets, files and workflows; a clean lockfile that is not the repo's own; source files with no `tests/`; a file Semgrep cannot parse; a workflow zizmor cannot parse; a repository with no commits; a shallow clone; a tracked `.env` and `secrets/` file; a symlinked directory and a symlinked file; each tool missing from `PATH`; a tool at an unpinned version with `CI=true`; a scanner report with missing or mistyped fields; a directory added to `.semgrepignore`; a root `.gitleaksignore`; a broken gitleaks config; an invalid workflow whose contents must not reach the log; each scanner exiting nonzero after a clean report; and `update-tools.sh` with a compiler that fails, which must change neither pin file.
+3. Plants one problem per scanner (four for Trivy: a vulnerable lockfile entry, a vulnerable development dependency, a Dockerfile that runs as root, a secret) and requires each scanner to fail and name its plant. One Semgrep plant is under `tests/`, another in a file over Semgrep's default size limit. One gitleaks plant exists only in a merge resolution, and two are in `.env.example` (a token in a comment and a key assignment). Others sit behind a `gitleaks:allow` comment, in a file marked `-diff`, and on a branch that is never merged. Each scanner's auto-loaded config file and a `nosemgrep` comment are planted too and must hide nothing. New random keys in both fixture paths at the historical line and the following line must all be reported with the new commit. A merge that brings a verified fixture line in again passes, while a new key beside it and a plain commit adding the same line are reported. It also checks that no planted secret and no ignored private file appears in the output.
 
 Planted secrets are random and assembled at run time, so the script itself contains nothing a scanner or GitHub push protection would match.
 
@@ -104,10 +106,12 @@ A real secret in git history is not printed, allowlisted or rewritten away. Repo
 
 `scan.sh` generates a temporary Gitleaks ignore file. Each entry requires a full commit ID, exact path, rule and line number **and** the SHA-256 of the entire historical line, including its newline. The full IDs and digests are in `gitleaks_fixtures`. Missing commits (e.g. a branch absent from the clone) or mismatched content produce no entry. New commits at the same locations still count.
 
+One rule covers merges. Merging a branch that lacks a fixture line, or that has it and `main` lacks it, adds the line again under the merge commit's ID, sometimes at another line number. So for every merge commit, a line of the same file whose SHA-256 is the verified digest is exempt under the same rule. Only that exact text is exempt, and only in merge commits. A squash or rebase adds the line in a plain commit, which is reported: merge with a merge commit, or verify the line and add that commit to `gitleaks_fixtures`.
+
 | Verified | Rule and location | Commits (abbreviated) | Why this is synthetic |
 | --- | --- | --- | --- |
-| 2027-01-01 | `generic-api-key` at `tests/health.test.ts:40` | `cd951af` | Test-only mock environment; a named test sentinel shares a suffix with another mock. The handler response is checked for non-disclosure and the environment restored. |
-| 2027-01-01 | `generic-api-key` at `tests/error-boundary.test.ts:96` | `2b71ca5`, `1e453cb`, `52aa16a`, `4b132fb`, `d790d52`, `c8a37ce` | A synthetic exception message is passed to the boundary and asserted absent from rendered text. The five merges repeat the original line byte for byte. |
+| 2027-01-01 | `generic-api-key` at `tests/health.test.ts:40` | `cd951af`, and merges | Test-only mock environment; a named test sentinel shares a suffix with another mock. The handler response is checked for non-disclosure and the environment restored. |
+| 2027-01-01 | `generic-api-key` at `tests/error-boundary.test.ts:96` | `2b71ca5`, and merges | A synthetic exception message is passed to the boundary and asserted absent from rendered text. |
 
 `.gitleaks.toml` extends the default rules without a rule or path allowlist, `.trivyignore.yaml` has no entries, `.semgrepignore` excludes nothing, and no workflow carries a zizmor ignore.
 

@@ -62,11 +62,20 @@ need() {
   echo "$tool: warning: version ${have:-unknown} is not the pinned $want, which CI runs" >&2
 }
 
-# tool_failed <tool> <status> <stderr-file>: the tool itself failed, as
-# opposed to reporting findings.
+# tool_failed <tool> <status>: the tool itself failed, as opposed to reporting
+# findings. Its error output can quote a matched value and CI logs are public,
+# so only fixed text is printed.
 tool_failed() {
+  local rerun
+  case $1 in
+    shellcheck) rerun='shellcheck --norc -S warning -x <file>' ;;
+    gitleaks) rerun='gitleaks git . --config .gitleaks.toml --redact' ;;
+    trivy) rerun="trivy fs --config '' --secret-config '' --include-dev-deps ." ;;
+    semgrep) rerun='semgrep scan --config auto --metrics on .' ;;
+    zizmor) rerun='zizmor --no-config --strict-collection .github' ;;
+  esac
   echo "$1: exited with status $2" >&2
-  [[ ! -s $3 ]] || tail -n 20 -- "$3" | sed 's/^/  | /' >&2
+  echo "$1: error output is not shown because CI logs are public. To see it, run locally: $rerun" >&2
   return 1
 }
 
@@ -124,11 +133,12 @@ scan_shellcheck() {
   done < "$work/paths"
   echo '{"comments":[]}' > "$work/shellcheck.json"
   if ((${#files[@]} > 0)); then
-    (cd "$tree" && run shellcheck -S warning -x -f json1 "${files[@]}") \
-      > "$work/shellcheck.json" 2> "$work/shellcheck.err" || rc=$?
+    (cd "$tree" && run shellcheck --norc -S warning -x -f json1 "${files[@]}") \
+      > "$work/shellcheck.json" 2> /dev/null || rc=$?
   fi
-  report shellcheck "$work/shellcheck.json" "${#files[@]}" || return 1
-  ((rc == 0)) || tool_failed shellcheck "$rc" "$work/shellcheck.err"
+  report shellcheck "$work/shellcheck.json" "${#files[@]}" ||
+    { [[ -s $work/shellcheck.json ]] || tool_failed shellcheck "$rc"; return 1; }
+  ((rc == 0)) || tool_failed shellcheck "$rc"
 }
 
 # Only emit a full Gitleaks fingerprint if the entire historical line (including
@@ -144,30 +154,48 @@ fixture_fingerprint() {
   fi
 }
 
+# merge_fingerprints <path> <digest>: a merge's first-parent diff adds a line
+# again under a new commit id, maybe at another line number. For each merge
+# commit, exempt only the lines of that file whose whole text has the verified
+# digest. A plain commit that adds the same line is still reported.
+merge_fingerprints() {
+  local path=$1 digest=$2 blob commit line last='' numbers=''
+  while read -r blob commit; do
+    if [[ $blob != "$last" ]]; then
+      last=$blob
+      numbers=$(git cat-file blob "$blob" | report matching-lines "$digest") || return 1
+    fi
+    for line in $numbers; do
+      printf '%s:%s:generic-api-key:%s\n' "$commit" "$path" "$line"
+    done
+  done < <(git rev-list --all --merges | sed "s|.*|&:$path &|" |
+    git cat-file --batch-check='%(objectname) %(rest)' | sed '/ missing$/d' | sort)
+}
+
 gitleaks_fixtures() {
-  local commit
+  local digest
   # 2027-01-01: mock environment for the health response's non-disclosure test.
-  fixture_fingerprint cd951af336f6f0f44c8d9c78f1d371ec0d8d11f9 tests/health.test.ts 40 \
-    30359f768de60c60ad1a5c2a859a1f132f2a404c4caf4273646143b4c5624e6f
-  # 2027-01-01: invented thrown message asserted absent from the UI; the
-  # original test and five first-parent merge diffs of the identical line.
-  for commit in \
-    2b71ca556c6fb47e2d5921a7e395fd157fb41097 \
-    1e453cb9011cbb48cc607d53e52f081a77aa1462 \
-    52aa16a905854bd81bda1a2f831ad15e46b6af50 \
-    4b132fbce3f5165f56dc8bb11d92bc4915c779fe \
-    d790d5275ae38ffd6801258f83432b39e9892a3e \
-    c8a37cebc10331fea044876e8b72630916c5991b; do
-    fixture_fingerprint "$commit" tests/error-boundary.test.ts 96 \
-      bf40f8b9bea5668f6d7bea89d754ff5af8a6e05108a746ad08f272b77a6b00a2
-  done
+  digest=30359f768de60c60ad1a5c2a859a1f132f2a404c4caf4273646143b4c5624e6f
+  fixture_fingerprint cd951af336f6f0f44c8d9c78f1d371ec0d8d11f9 tests/health.test.ts 40 "$digest"
+  merge_fingerprints tests/health.test.ts "$digest" || return 1
+  # 2027-01-01: invented thrown message asserted absent from the UI.
+  digest=bf40f8b9bea5668f6d7bea89d754ff5af8a6e05108a746ad08f272b77a6b00a2
+  fixture_fingerprint 2b71ca556c6fb47e2d5921a7e395fd157fb41097 tests/error-boundary.test.ts 96 "$digest"
+  merge_fingerprints tests/error-boundary.test.ts "$digest" || return 1
 }
 
 scan_gitleaks() {
   # --diff-merges=first-parent also scans what each merge changed, so a secret
   # added while resolving a conflict is caught. --redact keeps matches out of
-  # the report, and the report is only ever summarized.
+  # the report, and the report is only ever summarized. The exceptions are the
+  # fingerprints above: inline allow comments are ignored, --text keeps a
+  # `-diff` attribute from hiding a file, and a root .gitleaksignore, which
+  # gitleaks loads whatever --gitleaks-ignore-path says, is refused.
   need gitleaks || return 1
+  if [[ -e $root/.gitleaksignore || -L $root/.gitleaksignore ]]; then
+    echo "gitleaks: refusing to scan with a .gitleaksignore in the repo root" >&2
+    return 1
+  fi
   local rc=0
   [[ $(git rev-parse --is-shallow-repository) == false ]] || {
     echo "gitleaks: shallow clone; fetch full history first" >&2
@@ -175,24 +203,29 @@ scan_gitleaks() {
   }
   gitleaks_fixtures > "$work/.gitleaksignore" || return 1
   echo '[]' > "$work/gitleaks.json"
-  run gitleaks git "$root" --log-opts="--all --diff-merges=first-parent" --redact --no-banner --no-color \
-    --gitleaks-ignore-path "$work/.gitleaksignore" --config "$root/.gitleaks.toml" \
+  run gitleaks git "$root" --log-opts="--all --text --diff-merges=first-parent" --redact --no-banner --no-color \
+    --ignore-gitleaks-allow --gitleaks-ignore-path "$work/.gitleaksignore" --config "$root/.gitleaks.toml" \
     --report-format json --report-path "$work/gitleaks.json" \
     > "$work/gitleaks.log" 2>&1 || rc=$?
-  report gitleaks "$work/gitleaks.json" "$work/gitleaks.log" || return 1
-  ((rc == 0)) || tool_failed gitleaks "$rc" "$work/gitleaks.log"
+  # gitleaks exits 1 for leaks and for a broken config alike; only a scan that
+  # ran logs a commit count.
+  report gitleaks "$work/gitleaks.json" "$work/gitleaks.log" ||
+    { grep -q 'commits scanned' "$work/gitleaks.log" || tool_failed gitleaks "$rc"; return 1; }
+  ((rc == 0)) || tool_failed gitleaks "$rc"
 }
 
 scan_trivy() {
   need trivy || return 1
   make_tree || return 1
   local rc=0
-  (cd "$tree" && run trivy fs --quiet --skip-version-check --disable-telemetry \
+  # --config and --secret-config '' keep a trivy.yaml or trivy-secret.yaml in
+  # the tree from being loaded.
+  (cd "$tree" && run trivy fs --quiet --skip-version-check --disable-telemetry --config '' --secret-config '' \
     --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --include-dev-deps \
     --ignorefile .trivyignore.yaml --exit-code 1 --format json --output "$work/trivy.json" .) \
-    2> "$work/trivy.err" || rc=$?
-  report trivy "$work/trivy.json" || { [[ -s $work/trivy.json ]] || tool_failed trivy "$rc" "$work/trivy.err"; return 1; }
-  ((rc == 0)) || tool_failed trivy "$rc" "$work/trivy.err"
+    2> /dev/null || rc=$?
+  report trivy "$work/trivy.json" || { [[ -s $work/trivy.json ]] || tool_failed trivy "$rc"; return 1; }
+  ((rc == 0)) || tool_failed trivy "$rc"
 }
 
 scan_semgrep() {
@@ -202,20 +235,34 @@ scan_semgrep() {
   # out on a file is an error and fails the scan, so each rule gets 30 seconds
   # a file instead of the default 5, which a busy machine does not always meet.
   # --max-target-bytes 0: the default silently skips files over 1,000,000 bytes.
+  # --disable-nosem: a `nosemgrep` comment does not hide a finding.
   need semgrep || return 1
   make_tree || return 1
   local rc=0
   (cd "$tree" && SEMGREP_SEND_METRICS=on run semgrep scan --config auto --metrics on \
-    --timeout 30 --max-target-bytes 0 --disable-version-check --json --quiet .) > "$work/semgrep.json" 2> "$work/semgrep.err" || rc=$?
-  report semgrep "$work/semgrep.json" || { [[ -s $work/semgrep.json ]] || tool_failed semgrep "$rc" "$work/semgrep.err"; return 1; }
-  ((rc == 0)) || tool_failed semgrep "$rc" "$work/semgrep.err"
+    --timeout 30 --max-target-bytes 0 --disable-nosem --disable-version-check --json --quiet .) \
+    > "$work/semgrep.json" 2> /dev/null || rc=$?
+  report semgrep "$work/semgrep.json" "$work/paths" ||
+    { [[ -s $work/semgrep.json ]] || tool_failed semgrep "$rc"; return 1; }
+  ((rc == 0)) || tool_failed semgrep "$rc"
+}
+
+# zizmor_unloaded: name each input zizmor could not load. Only the fixed words
+# and a path from the export list are printed; its message quotes the file.
+zizmor_unloaded() {
+  local f
+  while IFS= read -r -d '' f; do
+    if [[ $f == .github/* ]] && grep -Fq -- "failed to load file://$f as " "$work/zizmor.err"; then
+      printf 'zizmor: failed to load %q\n' "$f" >&2
+    fi
+  done < "$work/paths"
 }
 
 scan_zizmor() {
   need zizmor || return 1
   make_tree || return 1
   # Without --strict-collection zizmor skips an input it cannot parse and passes.
-  local args=(--format json --strict-collection) rc=0 n=0 f
+  local args=(--format json --strict-collection --no-config) rc=0 n=0 f
   while IFS= read -r -d '' f; do
     if [[ $f =~ ^\.github/workflows/[^/]+\.ya?ml$ ]]; then n=$((n + 1)); fi
   done < "$work/paths"
@@ -227,9 +274,10 @@ scan_zizmor() {
   if ((n > 0)); then
     (cd "$tree" && run zizmor "${args[@]}" .github) > "$work/zizmor.json" 2> "$work/zizmor.err" || rc=$?
   fi
-  report zizmor "$work/zizmor.json" "$n" || { [[ -s $work/zizmor.json ]] || tool_failed zizmor "$rc" "$work/zizmor.err"; return 1; }
+  report zizmor "$work/zizmor.json" "$n" ||
+    { [[ -s $work/zizmor.json ]] || { zizmor_unloaded; tool_failed zizmor "$rc"; }; return 1; }
   # zizmor exits 10 or more when it has findings, which the report failed on.
-  ((rc == 0)) || tool_failed zizmor "$rc" "$work/zizmor.err"
+  ((rc == 0)) || tool_failed zizmor "$rc"
 }
 
 target=${1:-all}

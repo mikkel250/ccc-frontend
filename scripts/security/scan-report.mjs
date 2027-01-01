@@ -5,8 +5,9 @@
 //   scan-report.mjs shellcheck <report.json> <files>  shellcheck -f json1
 //   scan-report.mjs gitleaks <report.json> <log-file>
 //   scan-report.mjs trivy <report.json>
-//   scan-report.mjs semgrep <report.json>
+//   scan-report.mjs semgrep <report.json> <paths-file>   NUL-separated paths
 //   scan-report.mjs zizmor <report.json> <workflows>
+//   scan-report.mjs matching-lines <sha256>           a file on stdin
 //
 // Exits 1 on any finding, any scanner error, an unreadable report, a report
 // with a field missing or of the wrong type, or a scan that covered less than
@@ -15,6 +16,7 @@
 // CI logs are public, so a finding is printed as rule id, severity, file and
 // line only. Matched text, code lines, scanner messages and the raw JSON are
 // never printed.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -31,6 +33,8 @@ export const FLOORS = Object.freeze({
 
 /** The lockfile Trivy must have read for the dependency scan to count. */
 const TRIVY_REQUIRED_TARGET = "package-lock.json";
+/** Exported files Semgrep does not scan: a binary image. */
+const SEMGREP_UNSCANNED = new Set(["app/favicon.ico"]);
 /** Semgrep's default ignores skip test directories; the scan must not. */
 const SEMGREP_REQUIRED_DIR = "tests/";
 const MAX_FIELD_LENGTH = 200;
@@ -246,9 +250,10 @@ function semgrepErrorLine(error) {
 
 /**
  * @param {unknown} doc `semgrep scan --json` output
+ * @param {string[]} exported repo-relative paths in the exported tree
  * @returns {ScanReport}
  */
-export function reportSemgrep(doc) {
+export function reportSemgrep(doc, exported) {
   /** @type {Set<string>} */
   const malformed = new Set();
   const root = record(doc);
@@ -272,7 +277,11 @@ export function reportSemgrep(doc) {
   if (tooFew) lines.push(`semgrep: expected at least ${FLOORS.semgrepFiles} files`);
   const noTests = underTests === 0;
   if (noTests) lines.push(`semgrep: ${SEMGREP_REQUIRED_DIR} was not scanned`);
-  return verdict("semgrep", lines, malformed, results.length > 0 || errors.length > 0 || tooFew || noTests);
+  const read = new Set(scanned);
+  const unscanned = exported.filter((p) => !read.has(p) && !SEMGREP_UNSCANNED.has(p));
+  for (const path of unscanned) lines.push(`semgrep: exported file was not scanned: ${field(path)}`);
+  const failed = results.length > 0 || errors.length > 0 || tooFew || noTests || unscanned.length > 0;
+  return verdict("semgrep", lines, malformed, failed);
 }
 
 /**
@@ -303,11 +312,38 @@ export function reportZizmor(doc, workflowCount) {
   return verdict("zizmor", lines, malformed, findings.length > 0 || tooFew);
 }
 
+/**
+ * @param {Buffer} content a file
+ * @param {string} digest SHA-256 of a whole line, its newline included
+ * @returns {number[]} the numbers of the lines that have it
+ */
+export function matchingLines(content, digest) {
+  /** @type {number[]} */
+  const numbers = [];
+  for (let start = 0, line = 1; start < content.length; line++) {
+    const newline = content.indexOf(10, start);
+    const end = newline === -1 ? content.length : newline + 1;
+    if (createHash("sha256").update(content.subarray(start, end)).digest("hex") === digest) numbers.push(line);
+    start = end;
+  }
+  return numbers;
+}
+
+/**
+ * @param {string} file NUL-separated paths
+ * @returns {string[]}
+ */
+function readPaths(file) {
+  return readFileSync(file, "utf8").split("\0").filter((p) => p !== "");
+}
+
 const USAGE = `usage: scan-report.mjs export <paths-file>
        scan-report.mjs shellcheck <report.json> <file-count>
        scan-report.mjs gitleaks <report.json> <log-file>
-       scan-report.mjs trivy|semgrep <report.json>
-       scan-report.mjs zizmor <report.json> <workflow-count>`;
+       scan-report.mjs trivy <report.json>
+       scan-report.mjs semgrep <report.json> <paths-file>
+       scan-report.mjs zizmor <report.json> <workflow-count>
+       scan-report.mjs matching-lines <sha256>`;
 
 /**
  * @param {string | undefined} text
@@ -324,14 +360,14 @@ function parseCount(text) {
 function run(args) {
   const [kind, reportPath, extra] = args;
   if (kind === undefined || reportPath === undefined) return undefined;
-  if (kind === "export") {
-    const paths = readFileSync(reportPath, "utf8").split("\0").filter((p) => p !== "");
-    return reportExport(paths);
+  if (kind === "export") return reportExport(readPaths(reportPath));
+  if (kind === "matching-lines") {
+    return { lines: matchingLines(readFileSync(0), reportPath).map(String), failed: false };
   }
   if (!["shellcheck", "gitleaks", "trivy", "semgrep", "zizmor"].includes(kind)) return undefined;
   const count = parseCount(extra);
   if ((kind === "shellcheck" || kind === "zizmor") && count === undefined) return undefined;
-  if (kind === "gitleaks" && extra === undefined) return undefined;
+  if ((kind === "gitleaks" || kind === "semgrep") && extra === undefined) return undefined;
 
   /** @type {unknown} */
   let doc;
@@ -344,7 +380,7 @@ function run(args) {
   if (kind === "shellcheck") return reportShellcheck(doc, count ?? 0);
   if (kind === "zizmor") return reportZizmor(doc, count ?? 0);
   if (kind === "trivy") return reportTrivy(doc);
-  if (kind === "semgrep") return reportSemgrep(doc);
+  if (kind === "semgrep") return reportSemgrep(doc, readPaths(extra ?? ""));
   let log = "";
   try {
     log = readFileSync(extra ?? "", "utf8");

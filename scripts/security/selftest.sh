@@ -140,7 +140,31 @@ restore
 # A workflow zizmor cannot parse fails the scan instead of being skipped, though
 # the workflows beside it are fine.
 printf '%s\n' 'on: [push' 'jobs: {' > .github/workflows/zz-selftest-unparseable.yml
-must_fail 'zizmor unparseable workflow' 'failed to load file://\.github/workflows/zz-selftest-unparseable\.yml' scan zizmor
+must_fail 'zizmor unparseable workflow' '^zizmor: failed to load \.github/workflows/zz-selftest-unparseable\.yml$' scan zizmor
+restore
+# zizmor quotes an invalid field in its error output. CI logs are public, so
+# none of that text may reach the log.
+printf '%s\n' 'on: push' 'jobs:' '  x:' '    runs-on: ubuntu-latest' '    steps: zz-selftest-sentinel' \
+  > .github/workflows/zz-selftest-invalid.yml
+must_fail 'zizmor invalid workflow' '^zizmor: failed to load \.github/workflows/zz-selftest-invalid\.yml$' scan zizmor
+! grep -Fq 'zz-selftest-sentinel' "$log" || fail 'zizmor invalid workflow: the log quotes the workflow'
+grep -Eq '^zizmor: .*run locally: zizmor ' "$log" || fail 'zizmor invalid workflow: no local rerun hint'
+restore
+# A broken scanner config must say which tool broke, without quoting it.
+printf '%s\n' '[extend' 'zz-selftest-sentinel' > .gitleaks.toml
+must_fail 'gitleaks broken config' '^gitleaks: exited with status [0-9]+$' scan gitleaks
+! grep -Fq 'zz-selftest-sentinel' "$log" || fail 'gitleaks broken config: the log quotes the config'
+grep -Eq '^gitleaks: .*run locally: gitleaks ' "$log" || fail 'gitleaks broken config: no local rerun hint'
+restore
+# A root .gitleaksignore is loaded by gitleaks whatever --gitleaks-ignore-path
+# says, so it is refused.
+echo 'zz-selftest' > .gitleaksignore
+must_fail 'root .gitleaksignore' '^gitleaks: refusing to scan with a \.gitleaksignore' scan gitleaks
+restore
+# A directory Semgrep skips must fail the scan although the file floor is met.
+echo 'app/api/' >> .semgrepignore
+must_fail 'semgrep skipped directory' '^semgrep: exported file was not scanned: app/api/' scan semgrep
+! grep -q 'expected at least' "$log" || fail 'semgrep skipped directory: the file floor failed as well'
 restore
 : > "$tmp/no-paths"
 must_fail 'empty export' '^export: no files to scan$' node scripts/security/scan-report.mjs export "$tmp/no-paths"
@@ -210,6 +234,37 @@ must_fail 'malformed gitleaks report' '^gitleaks: malformed report: findings$' h
 must_fail 'malformed trivy report' '^trivy: malformed report: Vulnerabilities$' helper trivy "$bad/trivy.json"
 must_fail 'malformed zizmor report' '^zizmor: malformed report: findings$' helper zizmor "$bad/empty.json" 2
 
+# A scanner that exits nonzero after writing a clean report fails the scan, and
+# its error output is not printed. Each stub's report passes every check, so
+# only the exit status can fail the scan.
+crash=$tmp/crash
+mkdir "$crash"
+pinned() { awk -v tool="$1" '$1 == tool { print $2; exit }' scripts/security/tools.lock; }
+zizmor_version=$(sed -n 's/^zizmor==\([0-9.]*\).*/\1/p' scripts/security/requirements/zizmor.txt)
+# stub <tool> <version-output> <scan-commands>
+stub() {
+  printf '#!/bin/sh\ncase "$1" in version | --version) echo "%s"; exit 0 ;; esac\n%s\necho zz-selftest-sentinel >&2\nexit 2\n' \
+    "$2" "$3" > "$crash/$1"
+  chmod +x "$crash/$1"
+}
+git ls-files -z | node -e '
+  const files = require("node:fs").readFileSync(0, "utf8").split("\0").filter(Boolean);
+  console.log(JSON.stringify({ paths: { scanned: files }, results: [], errors: [] }));
+' > "$crash/semgrep.json"
+stub shellcheck "version: $(pinned shellcheck)" "echo '{\"comments\":[]}'"
+stub gitleaks "$(pinned gitleaks)" 'echo "1 commits scanned"'
+stub trivy "Version: $(pinned trivy)" \
+  'while [ $# -gt 0 ]; do [ "$1" != --output ] || echo "{\"Results\":[{\"Target\":\"package-lock.json\"}]}" > "$2"; shift; done'
+stub semgrep "$semgrep_version" "cat \"$crash/semgrep.json\""
+stub zizmor "zizmor $zizmor_version" "echo '[]'"
+for s in $scanners; do
+  must_fail "$s nonzero exit" "^$s: exited with status 2\$" env PATH="$crash:$PATH" bash scripts/security/scan.sh "$s"
+  ! grep -Fq 'zz-selftest-sentinel' "$log" || fail "$s nonzero exit: the scan printed the error output"
+  ! grep -Eq 'expected at least|was not scanned|malformed|scanned no commits' "$log" ||
+    fail "$s nonzero exit: the report failed as well"
+  grep -Eq "^$s: .*run locally: $s " "$log" || fail "$s nonzero exit: no local rerun hint"
+done
+
 # A missing tool stops its scan with that one message, and in CI so does a
 # version other than the pinned one. Neither may go on to scan.
 bin=$tmp/bin
@@ -259,6 +314,7 @@ token() {
   printf '%s%s' "$t" "$(rand 36)"
 }
 t_commit=$(token) t_merge=$(token) t_example=$(token) t_trivy=$(token) t_ignored=$(token)
+t_allow=$(token) t_nodiff=$(token) t_unmerged=$(token)
 # The 22 distinct characters keep entropy above 3.5 bits/character even if
 # all 10 random characters repeat. Avoid stopwords and runs of X or zero.
 generic_key() { printf 'QXZJKVqxzjkv9753186420%s' "$(rand 10 'QZJKVqzjkv')"; }
@@ -303,6 +359,12 @@ plant_fixture_keys() {
 plant_fixture_keys tests/health.test.ts 40
 plant_fixture_keys tests/error-boundary.test.ts 96
 
+# Gitleaks: tokens behind an inline allow comment and in a file that
+# .gitattributes hides from git's diffs, and one on a branch that is never merged.
+printf 'GITHUB_TOKEN=%s # gitleaks:allow\n' "$t_allow" > zz-selftest/allow.env
+printf 'GITHUB_TOKEN=%s\n' "$t_nodiff" > zz-selftest/nodiff.env
+echo 'zz-selftest/nodiff.env -diff' > .gitattributes
+
 # ShellCheck: unquoted variable in rm -rf (SC2115), in a *.sh file and in an
 # extensionless file with a bash shebang.
 # shellcheck disable=SC2016 # planted code, not expanded here
@@ -339,8 +401,57 @@ printf '%s\n' 'import { spawnSync } from "node:child_process";' \
 printf '%s\n' 'on: pull_request_target' 'permissions: {}' 'jobs:' '  x:' '    runs-on: ubuntu-latest' \
   '    steps:' '      - run: echo "${{ github.event.pull_request.title }}"' > .github/workflows/zz-selftest.yml
 
+# Config files the scanners would load by themselves, each turning its scanner
+# off for these plants, and an inline Semgrep suppression.
+echo 'disable=all' > .shellcheckrc
+printf '%s\n' 'scan:' '  skip-dirs:' '    - zz-selftest' > trivy.yaml
+printf '%s\n' 'disable-rules:' '  - github-pat' > trivy-secret.yaml
+printf '%s\n' 'rules:' '  template-injection:' '    disable: true' '  dangerous-triggers:' '    disable: true' \
+  > .github/zizmor.yml
+sed 's|{ shell: true });$|{ shell: true }); // nosemgrep|' tests/zz-selftest.test.ts > tests/zz-selftest-nosem.test.ts
+grep -q 'nosemgrep' tests/zz-selftest-nosem.test.ts || fail 'the nosemgrep plant has no comment'
+
 git add -A
 git commit -qm 'planted problems'
+plant_commit=$(git rev-parse HEAD)
+
+# A merge that brings the verified error-boundary fixture line in again, at
+# another line number, with a new random key on the line after it. A plain
+# commit doing the same follows. The lines come from history, so this file
+# holds no match.
+fixture_line=$(git cat-file blob 2b71ca556c6fb47e2d5921a7e395fd157fb41097:tests/error-boundary.test.ts | sed -n 96p)
+[[ -n $fixture_line ]] || fail 'the historical fixture line is missing'
+t_beside=$(generic_key)
+# fixture_commit <parent...>: a commit whose first-parent change adds the file.
+fixture_commit() {
+  local parents=() p
+  for p; do parents+=(-p "$p"); done
+  {
+    printf '\n\n\n%s\n' "$fixture_line"
+    printf 'const beside_api_key = "%s";\n' "$t_beside"
+  } > tests/zz-selftest-fixture
+  mkdir -p "$tmp/index"
+  GIT_INDEX_FILE=$tmp/index/fixture git read-tree "$1"
+  GIT_INDEX_FILE=$tmp/index/fixture git update-index --add --cacheinfo \
+    "100644,$(git hash-object -w tests/zz-selftest-fixture),tests/error-boundary.test.ts"
+  git commit-tree "$(GIT_INDEX_FILE=$tmp/index/fixture git write-tree)" "${parents[@]}" -m 'fixture again'
+  rm -f tests/zz-selftest-fixture "$tmp/index/fixture"
+}
+without_fixture=$(
+  GIT_INDEX_FILE=$tmp/index-base git read-tree HEAD
+  GIT_INDEX_FILE=$tmp/index-base git update-index --force-remove tests/error-boundary.test.ts
+  git commit-tree "$(GIT_INDEX_FILE=$tmp/index-base git write-tree)" -p HEAD -m 'without the fixture'
+)
+merge_commit=$(fixture_commit "$without_fixture" HEAD)
+git branch zz-fixture-merge "$merge_commit"
+squash_commit=$(fixture_commit "$without_fixture")
+git branch zz-fixture-squash "$squash_commit"
+
+git switch -q -c zz-unmerged
+printf 'GITHUB_TOKEN=%s\n' "$t_unmerged" > zz-selftest/unmerged.env
+git add zz-selftest/unmerged.env
+git commit -qm unmerged
+git switch -q zz-selftest
 
 # Left untracked: the tree scanners read untracked files that are not ignored.
 cp scripts/zz-selftest.sh scripts/zz-selftest-untracked.sh
@@ -352,7 +463,8 @@ rc=0
 scan all > "$planted" 2>&1 || rc=$?
 log=$planted
 
-for t in "$t_commit" "$t_merge" "$t_example" "$t_key" "$t_fixture" "$t_adjacent" "$t_trivy" "$t_ignored"; do
+for t in "$t_commit" "$t_merge" "$t_example" "$t_key" "$t_fixture" "$t_adjacent" "$t_trivy" "$t_ignored" \
+  "$t_allow" "$t_nodiff" "$t_unmerged" "$t_beside"; do
   if grep -Fq -- "$t" "$planted"; then
     log=/dev/null
     fail "the scan printed a planted secret"
@@ -377,19 +489,27 @@ expect gitleaks '^  github-pat zz-selftest/gitleaks\.env:1 commit [0-9a-f]{40}$'
 expect gitleaks '^  github-pat zz-selftest/merge\.txt:1 commit [0-9a-f]{40}$'
 expect gitleaks "^  github-pat \.env\.example:$example_line commit [0-9a-f]{40}\$"
 expect gitleaks "^  generic-api-key \.env\.example:$key_line commit [0-9a-f]{40}\$"
-plant_commit=$(git rev-parse HEAD)
 for line in 40 41; do
   expect gitleaks "^  generic-api-key tests/health\.test\.ts:$line commit $plant_commit\$"
 done
 for line in 96 97; do
   expect gitleaks "^  generic-api-key tests/error-boundary\.test\.ts:$line commit $plant_commit\$"
 done
+expect gitleaks '^  github-pat zz-selftest/allow\.env:1 commit [0-9a-f]{40}$'
+expect gitleaks '^  github-pat zz-selftest/nodiff\.env:1 commit [0-9a-f]{40}$'
+expect gitleaks '^  github-pat zz-selftest/unmerged\.env:1 commit [0-9a-f]{40}$'
+expect gitleaks "^  generic-api-key tests/error-boundary\.test\.ts:5 commit $merge_commit\$"
+! grep -Fq "generic-api-key tests/error-boundary.test.ts:4 commit $merge_commit" "$planted" ||
+  fail 'gitleaks reported the verified fixture line that a merge brought in again'
+# Only merges are exempt: the same line added by a plain commit is reported.
+expect gitleaks "^  generic-api-key tests/error-boundary\.test\.ts:4 commit $squash_commit\$"
 expect trivy '^  CRITICAL zz-selftest/vuln/package-lock\.json CVE-2021-44906 minimist 1\.2\.5 '
 expect trivy '^  HIGH zz-selftest/vuln-dev/package-lock\.json CVE-2024-21538 cross-spawn 7\.0\.3 '
 expect trivy '^  HIGH zz-selftest/Dockerfile:2 DS-0002$'
 expect trivy '^  CRITICAL zz-selftest/trivy-secret\.txt:1 github-pat$'
 expect semgrep '^  [A-Z]+ tests/zz-selftest\.test\.ts:2 [a-z.-]+\.spawn-shell-true$'
 expect semgrep '^  [A-Z]+ zz-selftest/large\.ts:2 [a-z.-]+\.spawn-shell-true$'
+expect semgrep '^  [A-Z]+ tests/zz-selftest-nosem\.test\.ts:2 [a-z.-]+\.spawn-shell-true$'
 expect zizmor '^  [A-Za-z]+ \.github/workflows/zz-selftest\.yml:[0-9]+ template-injection$'
 expect zizmor '^  [A-Za-z]+ \.github/workflows/zz-selftest\.yml:[0-9]+ dangerous-triggers$'
 echo "selftest: every scanner failed on its planted problem"

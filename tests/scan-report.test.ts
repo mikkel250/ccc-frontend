@@ -1,8 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   FLOORS,
   findPrivatePaths,
+  matchingLines,
   parseGitleaksCommitCount,
   reportExport,
   reportGitleaks,
@@ -232,7 +234,7 @@ describe("reportSemgrep", () => {
   const enough = [...manyPaths(FLOORS.semgrepFiles, "app"), "tests/route.test.ts"];
 
   it("passes a clean report that covers enough files and tests/", () => {
-    const report = reportSemgrep(semgrepDoc(enough));
+    const report = reportSemgrep(semgrepDoc(enough), enough);
     assert.equal(report.failed, false);
     assert.match(
       output(report),
@@ -251,7 +253,8 @@ describe("reportSemgrep", () => {
             extra: { severity: "ERROR", lines: MATCHED_TEXT, message: MATCHED_TEXT },
           },
         ],
-      })
+      }),
+      enough
     );
     assert.equal(report.failed, true);
     assert.match(
@@ -272,7 +275,8 @@ describe("reportSemgrep", () => {
             message: MATCHED_TEXT,
           },
         ],
-      })
+      }),
+      enough
     );
     assert.equal(report.failed, true);
     assert.match(output(report), /^ {2}error: PartialParsing app\/api\/lib\/ccc-tailor\.ts:47$/m);
@@ -280,7 +284,7 @@ describe("reportSemgrep", () => {
   });
 
   it("fails a clean report that covers too few files", () => {
-    const report = reportSemgrep(semgrepDoc(["app/a.ts", "tests/a.test.ts"]));
+    const report = reportSemgrep(semgrepDoc(["app/a.ts", "tests/a.test.ts"]), []);
     assert.equal(report.failed, true);
     assert.match(output(report), /semgrep: expected at least \d+ files/);
   });
@@ -288,13 +292,28 @@ describe("reportSemgrep", () => {
   it("fails if coverage drops by the size of the frontend lib/ directory", () => {
     // 135 files at adoption, including 12 under lib/.
     const incomplete = [...manyPaths(122, "app"), "tests/route.test.ts"];
-    assert.equal(reportSemgrep(semgrepDoc(incomplete)).failed, true);
+    assert.equal(reportSemgrep(semgrepDoc(incomplete), incomplete).failed, true);
   });
 
   it("fails a clean report that scanned nothing under tests/", () => {
-    const report = reportSemgrep(semgrepDoc(manyPaths(FLOORS.semgrepFiles + 50, "app")));
+    const report = reportSemgrep(semgrepDoc(manyPaths(FLOORS.semgrepFiles + 50, "app")), []);
     assert.equal(report.failed, true);
     assert.match(output(report), /semgrep: tests\/ was not scanned/);
+  });
+
+  it("fails and names each exported file it did not scan, except the favicon", () => {
+    const report = reportSemgrep(semgrepDoc(enough), [
+      ...enough,
+      "app/favicon.ico",
+      "app/api/jobs/route.ts",
+    ]);
+    assert.equal(report.failed, true);
+    assert.match(output(report), /^semgrep: exported file was not scanned: app\/api\/jobs\/route\.ts$/m);
+    assert.equal(output(report).includes("favicon"), false);
+  });
+
+  it("passes when only the favicon was left unscanned", () => {
+    assert.equal(reportSemgrep(semgrepDoc(enough), [...enough, "app/favicon.ico"]).failed, false);
   });
 });
 
@@ -355,6 +374,32 @@ describe("reportZizmor", () => {
   });
 });
 
+describe("a file name in the public log", () => {
+  it("cannot start a line of its own", () => {
+    const name = "a\n::error::x\r.txt";
+    const reports = [
+      reportGitleaks([{ RuleID: "github-pat", File: name, StartLine: 1, Commit: "abc" }], 1),
+      reportExport([`secrets/${name}`]),
+      reportSemgrep(semgrepDoc([]), [name]),
+    ];
+    for (const report of reports) {
+      for (const line of report.lines) assert.doesNotMatch(line, /[\r\n]/);
+    }
+  });
+});
+
+describe("matchingLines", () => {
+  const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  it("returns every line whose whole text, newline included, has the digest", () => {
+    assert.deepEqual(matchingLines(Buffer.from("same\nother\nsame\n"), digest("same\n")), [1, 3]);
+  });
+
+  it("does not match a line that only contains the text, or one without its newline", () => {
+    assert.deepEqual(matchingLines(Buffer.from("same \nxsame\nsame\r\nsame"), digest("same\n")), []);
+  });
+});
+
 describe("a malformed report", () => {
   const scanned = [...manyPaths(FLOORS.semgrepFiles, "app"), "tests/route.test.ts"];
   const lockfile = { Target: "package-lock.json" };
@@ -383,14 +428,14 @@ describe("a malformed report", () => {
       () => reportTrivy({ Results: [{ ...lockfile, Misconfigurations: [{ ID: "DS-0002" }] }] }),
       "trivy: malformed report: Misconfigurations[].Status",
     ],
-    ["semgrep without results", () => reportSemgrep({ paths: { scanned }, errors: [] }), "semgrep: malformed report: results"],
-    ["semgrep without errors", () => reportSemgrep({ paths: { scanned }, results: [] }), "semgrep: malformed report: errors"],
+    ["semgrep without results", () => reportSemgrep({ paths: { scanned }, errors: [] }, []), "semgrep: malformed report: results"],
+    ["semgrep without errors", () => reportSemgrep({ paths: { scanned }, results: [] }, []), "semgrep: malformed report: errors"],
     [
       "semgrep with a scanned path that is not a string",
-      () => reportSemgrep(semgrepDoc([...scanned, 1 as unknown as string])),
+      () => reportSemgrep(semgrepDoc([...scanned, 1 as unknown as string]), scanned),
       "semgrep: malformed report: paths.scanned[]",
     ],
-    ["semgrep without paths", () => reportSemgrep({ results: [], errors: [] }), "semgrep: malformed report: paths.scanned"],
+    ["semgrep without paths", () => reportSemgrep({ results: [], errors: [] }, []), "semgrep: malformed report: paths.scanned"],
     ["zizmor that is not an array", () => reportZizmor({}, workflows), "zizmor: malformed report: findings"],
     ["zizmor with a finding without ignored", () => reportZizmor([{ ident: "x" }], workflows), "zizmor: malformed report: findings[].ignored"],
   ];
