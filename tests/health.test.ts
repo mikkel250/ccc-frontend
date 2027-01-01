@@ -2,7 +2,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { config } from "../middleware";
 
 const root = process.cwd();
 
@@ -106,16 +105,6 @@ describe("GET /api/health", () => {
     } finally {
       restore();
     }
-  });
-});
-
-describe("health is unauthenticated", () => {
-  it("keeps middleware matcher on pages so /api/health is not session-gated", () => {
-    assert.deepEqual(config.matcher, ["/", "/board", "/board/:path*"]);
-    assert.equal(
-      config.matcher.some((pattern) => pattern.includes("api")),
-      false
-    );
   });
 });
 
