@@ -12,7 +12,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
-    "test": "tsx --test tests/**/*.test.ts",
+    "test": "tsx --test \"tests/**/*.test.ts\"",
     "test:db": "tsx --test tests/*.integration.ts",
     "security": "bash scripts/security/scan.sh",
     "security:selftest": "bash scripts/security/selftest.sh"
@@ -30,12 +30,14 @@
     "@better-auth/memory-adapter": "1.7.22",
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
     "happy-dom": "^21.0.4",
+    "js-yaml": "^4.3.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"
