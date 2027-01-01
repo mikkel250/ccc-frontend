@@ -136,4 +136,23 @@ describe("Security workflow", () => {
     assert.match(yaml, /run: npm run --silent security:selftest/);
     assert.doesNotMatch(yaml, /\$\{\{\s*secrets\.|continue-on-error: true/);
   });
+
+  it("gates the scan job only by the scanner and self-test matrix", () => {
+    const steps = z.array(
+      z.looseObject({ run: z.string().optional(), if: z.union([z.string(), z.boolean()]).optional() })
+    );
+    const scan = z.looseObject({ steps });
+    const { jobs } = z
+      .object({ jobs: z.object({ scan }) })
+      .parse(load(read(".github/workflows/security.yml")));
+    assert.ok(!("if" in jobs.scan), "jobs.scan must always run");
+    const condition = (command: string) => {
+      const step = jobs.scan.steps.find((candidate) => candidate.run?.startsWith(command));
+      assert.ok(step, `Missing jobs.scan command: ${command}`);
+      return step.if;
+    };
+    assert.equal(condition("bash scripts/security/install-tools.sh"), undefined);
+    assert.equal(condition("npm run --silent security -- "), "matrix.scanner != 'selftest'");
+    assert.equal(condition("npm run --silent security:selftest"), "matrix.scanner == 'selftest'");
+  });
 });
