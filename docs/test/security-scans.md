@@ -110,3 +110,13 @@ A real secret in git history is not printed, allowlisted or rewritten away. Repo
 | 2027-01-01 | `generic-api-key` at `tests/error-boundary.test.ts:96` | `2b71ca5`, `1e453cb`, `52aa16a`, `4b132fb`, `d790d52`, `c8a37ce` | A synthetic exception message is passed to the boundary and asserted absent from rendered text. The five merges repeat the original line byte for byte. |
 
 `.gitleaks.toml` extends the default rules without a rule or path allowlist, `.trivyignore.yaml` has no entries, `.semgrepignore` excludes nothing, and no workflow carries a zizmor ignore.
+
+## npm overrides
+
+`overrides` in `package.json` forces transitive versions that fix advisories their parent's exact pin would keep. Added 2027-01-01. Check this table on every `next` or `prisma` bump, and remove an override once the parent depends on a fixed version itself, then run `npm install` and `npm run security -- trivy`.
+
+| Parent | Package | Forced | Replaces | Reason | Remove when |
+| --- | --- | --- | --- | --- | --- |
+| `@prisma/config` | `deepmerge-ts` | 8.0.3 | 7.1.5, pinned by `@prisma/config` 6.19.3 | CVE-2026-40345 (HIGH) | `@prisma/config` depends on 8.0.0 or later |
+| `@prisma/config` | `effect` | 3.22.6 | 3.21.0, pinned by `@prisma/config` 6.19.3 | CVE-2026-121707 (HIGH) | `@prisma/config` depends on 3.22.1 or later |
+| `next` | `postcss` | 8.5.28 | 8.4.31, pinned by `next` 15.5.29 | CVE-2026-45623 and CVE-2026-73646 (HIGH), CVE-2026-41305 and CVE-2026-69153 (MEDIUM) | `next` depends on 8.5.23 or later |
