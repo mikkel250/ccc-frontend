@@ -90,7 +90,7 @@ After any pin change: read the diff, `brew upgrade` the tool so your local versi
 
 1. Runs every scanner on the clean clone. If one already fails there, each plant must still add a finding the clean run did not have.
 2. Forces every floor: a tree with too few shell scripts, Trivy targets, files and workflows; a clean lockfile that is not the repo's own; source files with no `tests/`; a file Semgrep cannot parse; a workflow zizmor cannot parse; a repository with no commits; a shallow clone; a tracked `.env` and `secrets/` file; a symlinked directory and a symlinked file; each tool missing from `PATH`; a tool at an unpinned version with `CI=true`; a scanner report with missing or mistyped fields; and `update-tools.sh` with a compiler that fails, which must change neither pin file.
-3. Plants one problem per scanner (four for Trivy: a vulnerable lockfile entry, a vulnerable development dependency, a Dockerfile that runs as root, a secret) and requires each scanner to fail and name its plant. One Semgrep plant is under `tests/`, another in a file over Semgrep's default size limit. One gitleaks plant exists only in a merge resolution, and two are in `.env.example` (a token in a comment and a key assignment). It also checks that no planted secret and no ignored private file appears in the output.
+3. Plants one problem per scanner (four for Trivy: a vulnerable lockfile entry, a vulnerable development dependency, a Dockerfile that runs as root, a secret) and requires each scanner to fail and name its plant. One Semgrep plant is under `tests/`, another in a file over Semgrep's default size limit. One gitleaks plant exists only in a merge resolution, and two are in `.env.example` (a token in a comment and a key assignment). New random keys in both fixture paths at the historical line and the following line must all be reported with the new commit. It also checks that no planted secret and no ignored private file appears in the output.
 
 Planted secrets are random and assembled at run time, so the script itself contains nothing a scanner or GitHub push protection would match.
 
@@ -102,4 +102,11 @@ Fix what a scanner finds. An ignore or allowlist entry is only for a false posit
 
 A real secret in git history is not printed, allowlisted or rewritten away. Report the rule id, file, commit and kind of credential to the owner, who rotates it.
 
-There are no exceptions. `.gitleaks.toml` extends the default rules without an allowlist, `.trivyignore.yaml` has no entries, `.semgrepignore` excludes nothing, and no workflow carries a zizmor ignore.
+`scan.sh` generates a temporary Gitleaks ignore file. Each entry requires a full commit ID, exact path, rule and line number **and** the SHA-256 of the entire historical line, including its newline. The full IDs and digests are in `gitleaks_fixtures`. Missing commits (e.g. a branch absent from the clone) or mismatched content produce no entry. New commits at the same locations still count.
+
+| Verified | Rule and location | Commits (abbreviated) | Why this is synthetic |
+| --- | --- | --- | --- |
+| 2027-01-01 | `generic-api-key` at `tests/health.test.ts:40` | `cd951af` | Test-only mock environment; a named test sentinel shares a suffix with another mock. The handler response is checked for non-disclosure and the environment restored. |
+| 2027-01-01 | `generic-api-key` at `tests/error-boundary.test.ts:96` | `2b71ca5`, `1e453cb`, `52aa16a`, `4b132fb`, `d790d52`, `c8a37ce` | A synthetic exception message is passed to the boundary and asserted absent from rendered text. The five merges repeat the original line byte for byte. |
+
+`.gitleaks.toml` extends the default rules without a rule or path allowlist, `.trivyignore.yaml` has no entries, `.semgrepignore` excludes nothing, and no workflow carries a zizmor ignore.

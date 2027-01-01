@@ -84,6 +84,11 @@ else
   echo "selftest: the clean clone fails ($(grep -E '^failed: ' "$clean" || echo "status $rc")); each plant must add a finding that run did not have"
 fi
 
+# Unrelated findings may already exist, but the verified sentinel on this
+# branch must be excluded before we plant new keys at the same locations.
+! grep -Fq 'generic-api-key tests/error-boundary.test.ts:96 commit 2b71ca556c6fb47e2d5921a7e395fd157fb41097' "$clean" ||
+  fail 'gitleaks reported the verified historical error-boundary fixture'
+
 # --- 2. Floors --------------------------------------------------------------
 
 # must_fail <what> <regex> <command...>: the command must exit nonzero and print the regex.
@@ -281,6 +286,22 @@ example_line=$(wc -l < .env.example | tr -d ' ')
 printf 'TAILOR_API_KEY=%s\n' "$t_key" >> .env.example
 key_line=$(wc -l < .env.example | tr -d ' ')
 
+# New keys at and immediately after both historical fixture coordinates.
+# Prepend in the throwaway clone; the health test only exists on some refs.
+t_fixture=$(rand 64 'QXZJKVqxzjkv0-9')
+t_adjacent=$(rand 64 'QXZJKVqxzjkv0-9')
+plant_fixture_keys() {
+  local path=$1 line=$2
+  {
+    awk -v line="$line" 'BEGIN { for (i = 1; i < line; ++i) print "" }'
+    printf 'const api_key = "%s";\nconst adjacent_api_key = "%s";\n' "$t_fixture" "$t_adjacent"
+    if [[ -f $path ]]; then cat "$path"; fi
+  } > "$tmp/fixture"
+  mv "$tmp/fixture" "$path"
+}
+plant_fixture_keys tests/health.test.ts 40
+plant_fixture_keys tests/error-boundary.test.ts 96
+
 # ShellCheck: unquoted variable in rm -rf (SC2115), in a *.sh file and in an
 # extensionless file with a bash shebang.
 # shellcheck disable=SC2016 # planted code, not expanded here
@@ -330,7 +351,7 @@ rc=0
 scan all > "$planted" 2>&1 || rc=$?
 log=$planted
 
-for t in "$t_commit" "$t_merge" "$t_example" "$t_key" "$t_trivy" "$t_ignored"; do
+for t in "$t_commit" "$t_merge" "$t_example" "$t_key" "$t_fixture" "$t_adjacent" "$t_trivy" "$t_ignored"; do
   if grep -Fq -- "$t" "$planted"; then
     log=/dev/null
     fail "the scan printed a planted secret"
@@ -355,6 +376,13 @@ expect gitleaks '^  github-pat zz-selftest/gitleaks\.env:1 commit [0-9a-f]{40}$'
 expect gitleaks '^  github-pat zz-selftest/merge\.txt:1 commit [0-9a-f]{40}$'
 expect gitleaks "^  github-pat \.env\.example:$example_line commit [0-9a-f]{40}\$"
 expect gitleaks "^  generic-api-key \.env\.example:$key_line commit [0-9a-f]{40}\$"
+plant_commit=$(git rev-parse HEAD)
+for line in 40 41; do
+  expect gitleaks "^  generic-api-key tests/health\.test\.ts:$line commit $plant_commit\$"
+done
+for line in 96 97; do
+  expect gitleaks "^  generic-api-key tests/error-boundary\.test\.ts:$line commit $plant_commit\$"
+done
 expect trivy '^  CRITICAL zz-selftest/vuln/package-lock\.json CVE-2021-44906 minimist 1\.2\.5 '
 expect trivy '^  HIGH zz-selftest/vuln-dev/package-lock\.json CVE-2024-21538 cross-spawn 7\.0\.3 '
 expect trivy '^  HIGH zz-selftest/Dockerfile:2 DS-0002$'

@@ -131,6 +131,38 @@ scan_shellcheck() {
   ((rc == 0)) || tool_failed shellcheck "$rc" "$work/shellcheck.err"
 }
 
+# Only emit a full Gitleaks fingerprint if the entire historical line (including
+# its LF) still matches. Some commits exist only on other refs. A missing blob
+# or failed hash yields no exception. Never print the fixture itself.
+fixture_fingerprint() {
+  local commit=$1 path=$2 line=$3 expected=$4 actual
+  local hash=(sha256sum)
+  command -v sha256sum >/dev/null || hash=(shasum -a 256)
+  actual=$(git cat-file blob "$commit:$path" 2>/dev/null | sed -n "${line}p" | "${hash[@]}") || return 0
+  if [[ ${actual%% *} == "$expected" ]]; then
+    printf '%s:%s:generic-api-key:%s\n' "$commit" "$path" "$line"
+  fi
+}
+
+gitleaks_fixtures() {
+  local commit
+  # 2027-01-01: mock environment for the health response's non-disclosure test.
+  fixture_fingerprint cd951af336f6f0f44c8d9c78f1d371ec0d8d11f9 tests/health.test.ts 40 \
+    30359f768de60c60ad1a5c2a859a1f132f2a404c4caf4273646143b4c5624e6f
+  # 2027-01-01: invented thrown message asserted absent from the UI; the
+  # original test and five first-parent merge diffs of the identical line.
+  for commit in \
+    2b71ca556c6fb47e2d5921a7e395fd157fb41097 \
+    1e453cb9011cbb48cc607d53e52f081a77aa1462 \
+    52aa16a905854bd81bda1a2f831ad15e46b6af50 \
+    4b132fbce3f5165f56dc8bb11d92bc4915c779fe \
+    d790d5275ae38ffd6801258f83432b39e9892a3e \
+    c8a37cebc10331fea044876e8b72630916c5991b; do
+    fixture_fingerprint "$commit" tests/error-boundary.test.ts 96 \
+      bf40f8b9bea5668f6d7bea89d754ff5af8a6e05108a746ad08f272b77a6b00a2
+  done
+}
+
 scan_gitleaks() {
   # --diff-merges=first-parent also scans what each merge changed, so a secret
   # added while resolving a conflict is caught. --redact keeps matches out of
@@ -141,9 +173,11 @@ scan_gitleaks() {
     echo "gitleaks: shallow clone; fetch full history first" >&2
     return 1
   }
+  gitleaks_fixtures > "$work/.gitleaksignore" || return 1
   echo '[]' > "$work/gitleaks.json"
   run gitleaks git "$root" --log-opts="--all --diff-merges=first-parent" --redact --no-banner --no-color \
-    --config "$root/.gitleaks.toml" --report-format json --report-path "$work/gitleaks.json" \
+    --gitleaks-ignore-path "$work/.gitleaksignore" --config "$root/.gitleaks.toml" \
+    --report-format json --report-path "$work/gitleaks.json" \
     > "$work/gitleaks.log" 2>&1 || rc=$?
   report gitleaks "$work/gitleaks.json" "$work/gitleaks.log" || return 1
   ((rc == 0)) || tool_failed gitleaks "$rc" "$work/gitleaks.log"
