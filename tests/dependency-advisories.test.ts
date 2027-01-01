@@ -45,13 +45,13 @@ function installedVersion(name: string): string {
 const resolvedFloors: Floor[] = [
   {
     name: "next",
-    meets: (version) => sameMinorAtLeast(version, 15, 5, 29),
-    message: "15.5.29 or a later 15.5.x",
+    meets: (version) => sameMinorAtLeast(version, 15, 5, 31),
+    message: "15.5.31 or a later 15.5.x",
   },
   {
     name: "eslint-config-next",
-    meets: (version) => sameMinorAtLeast(version, 15, 5, 29),
-    message: "15.5.29 or a later 15.5.x",
+    meets: (version) => sameMinorAtLeast(version, 15, 5, 31),
+    message: "15.5.31 or a later 15.5.x",
   },
   {
     name: "better-auth",
@@ -121,14 +121,14 @@ describe("patched advisory floors", () => {
       `eslint-config-next ${eslintConfigNext} must be an exact 15.5.x pin`
     );
     assert.equal(
-      sameMinorAtLeast(next, 15, 5, 29),
+      sameMinorAtLeast(next, 15, 5, 31),
       true,
-      `next ${next} must be 15.5.29 or a later 15.5.x`
+      `next ${next} must be 15.5.31 or a later 15.5.x`
     );
     assert.equal(
-      sameMinorAtLeast(eslintConfigNext, 15, 5, 29),
+      sameMinorAtLeast(eslintConfigNext, 15, 5, 31),
       true,
-      `eslint-config-next ${eslintConfigNext} must be 15.5.29 or a later 15.5.x`
+      `eslint-config-next ${eslintConfigNext} must be 15.5.31 or a later 15.5.x`
     );
   });
 
