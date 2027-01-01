@@ -214,6 +214,32 @@ describe("authentication forms", { concurrency: 1 }, () => {
     }
   });
 
+  it("shows the allowlisted sign-in rate-limit message", async () => {
+    const view = await render(
+      createElement(LoginForm, {
+        signIn: async () => ({
+          error: { message: "Too many requests. Please try again later." },
+        }),
+      })
+    );
+    try {
+      await act(async () => {
+        typeInto(control(view.container, 'input[type="email"]'), "ada@example.com");
+        typeInto(control(view.container, 'input[type="password"]'), "test-password");
+      });
+      const form = view.container.querySelector("form");
+      assert.ok(form);
+      await submitForm(form);
+      assert.equal(
+        view.container.querySelector("[role=alert]")?.textContent,
+        "Too many requests. Please try again later."
+      );
+      assert.deepEqual(view.calls.pushed, []);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("shows a rejected sign-in and does not navigate", async () => {
     const view = await render(
       createElement(LoginForm, {
@@ -338,6 +364,32 @@ describe("authentication forms", { concurrency: 1 }, () => {
     }
   });
 
+  it("shows the allowlisted sign-up rate-limit message", async () => {
+    const view = await render(
+      createElement(RegisterForm, {
+        signUp: async () => ({
+          error: { message: "Too many requests. Please try again later." },
+        }),
+      })
+    );
+    try {
+      await act(async () => {
+        typeInto(control(view.container, 'input[type="email"]'), "ada@example.com");
+        typeInto(control(view.container, 'input[type="password"]'), "test-password");
+      });
+      const form = view.container.querySelector("form");
+      assert.ok(form);
+      await submitForm(form);
+      assert.equal(
+        view.container.querySelector("[role=alert]")?.textContent,
+        "Too many requests. Please try again later."
+      );
+      assert.deepEqual(view.calls.pushed, []);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("shows a rejected registration and a thrown registration failure", async () => {
     const closed = await render(
       createElement(RegisterForm, {
@@ -421,6 +473,42 @@ describe("kanban board", { concurrency: 1 }, () => {
     }
   });
 
+  it("labels edit form fields with the same names as the create form", async () => {
+    const view = await render(createElement(KanbanBoard, { jobs: [sampleJob] }));
+    try {
+      const edit = [...view.container.querySelectorAll("button")].find(
+        (button) => button.textContent === "Edit"
+      );
+      assert.ok(edit);
+      const card = edit.closest("article");
+      assert.ok(card);
+      await act(async () => {
+        edit.click();
+      });
+      const editor = card.querySelector("form");
+      assert.ok(editor instanceof HTMLFormElement, "edit form must open inside the job card");
+      const expected: Array<[string, string]> = [
+        ["company", "Company"],
+        ["title", "Role title"],
+        ["url", "URL"],
+        ["appliedAt", "Applied date"],
+        ["notes", "Notes"],
+      ];
+      for (const [name, label] of expected) {
+        const control = editor.querySelector(`[name="${name}"]`);
+        assert.ok(
+          control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement,
+          `edit form is missing ${name}`
+        );
+        const wrapping = control.closest("label");
+        assert.ok(wrapping, `${name} must be inside a label`);
+        assert.match(wrapping.textContent ?? "", new RegExp(label));
+      }
+    } finally {
+      await view.cleanup();
+    }
+  });
+
   it("creates, edits, moves, and deletes a card", async () => {
     const calls: string[] = [];
     const view = await render(
@@ -468,8 +556,10 @@ describe("kanban board", { concurrency: 1 }, () => {
       await act(async () => {
         edit.click();
       });
-      const editor = [...view.container.querySelectorAll("form")].at(-1);
-      assert.ok(editor);
+      const card = edit.closest("article");
+      assert.ok(card);
+      const editor = card.querySelector("form");
+      assert.ok(editor instanceof HTMLFormElement);
       const editedTitle = field(editor, "title");
       editedTitle.value = "Staff engineer";
       await act(async () => {
@@ -616,8 +706,10 @@ describe("kanban board", { concurrency: 1 }, () => {
       await act(async () => {
         edit.click();
       });
-      const editor = [...view.container.querySelectorAll("form")].at(-1);
-      assert.ok(editor);
+      const card = edit.closest("article");
+      assert.ok(card);
+      const editor = card.querySelector("form");
+      assert.ok(editor instanceof HTMLFormElement);
       await act(async () => {
         editor.requestSubmit();
       });
@@ -909,6 +1001,32 @@ describe("sign out", { concurrency: 1 }, () => {
       });
       assert.deepEqual(assigned, ["/login"]);
       assert.equal(view.container.querySelector("[role=alert]"), null);
+    } finally {
+      await view.cleanup();
+    }
+  });
+
+  it("shows the allowlisted sign-out rate-limit message and does not redirect", async () => {
+    const assigned: string[] = [];
+    const view = await render(
+      createElement(SignOutButton, {
+        signOut: async () => ({
+          error: { message: "Too many requests. Please try again later." },
+        }),
+        goToLogin: () => {
+          assigned.push("/login");
+        },
+      })
+    );
+    try {
+      await act(async () => {
+        view.container.querySelector("button")?.click();
+      });
+      assert.equal(
+        view.container.querySelector("[role=alert]")?.textContent,
+        "Too many requests. Please try again later."
+      );
+      assert.deepEqual(assigned, []);
     } finally {
       await view.cleanup();
     }
