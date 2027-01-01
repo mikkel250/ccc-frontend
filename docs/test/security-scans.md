@@ -123,4 +123,4 @@ One rule covers merges. Merging a branch that lacks a fixture line, or that has 
 | --- | --- | --- | --- | --- | --- |
 | `@prisma/config` | `deepmerge-ts` | 8.0.3 | 7.1.5, pinned by `@prisma/config` 6.19.3 | CVE-2026-40345 (HIGH) | `@prisma/config` depends on 8.0.0 or later |
 | `@prisma/config` | `effect` | 3.22.6 | 3.21.0, pinned by `@prisma/config` 6.19.3 | CVE-2026-121707 (HIGH) | `@prisma/config` depends on 3.22.1 or later |
-| `next` | `postcss` | 8.5.28 | 8.4.31, pinned by `next` 15.5.29 | CVE-2026-45623 and CVE-2026-73646 (HIGH), CVE-2026-41305 and CVE-2026-69153 (MEDIUM) | `next` depends on 8.5.23 or later |
+| `next` | `postcss` | 8.5.28 | 8.4.31, pinned by `next` 15.5.31 | CVE-2026-45623 and CVE-2026-73646 (HIGH), CVE-2026-41305 and CVE-2026-69153 (MEDIUM) | `next` depends on 8.5.23 or later |
