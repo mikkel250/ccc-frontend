@@ -34,7 +34,7 @@ lib/
   safe-log.ts, security-headers.ts
 middleware.ts                        # cookie gate on /, /board/*
 prisma/schema.prisma
-tests/                               # node:test (mocked CCC, no live DB in unit runs)
+tests/                               # node:test, mocked CCC; *.integration.ts need Postgres (npm run test:db)
 ```
 
 ## Related
