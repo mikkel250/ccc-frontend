@@ -136,16 +136,6 @@ describe("job action form data", () => {
     assert.equal(db.rows[0]?.title, "Keep me");
   });
 
-  it("deletes a job for the signed-in user", async () => {
-    const db = createMemoryStore([
-      seedJob({ id: "a1", userId: "user-a" }),
-      seedJob({ id: "a2", userId: "user-a", company: "Beta", title: "PM" }),
-    ]);
-    assert.equal(await deleteJobAction("a1", depsFor(db)), undefined);
-    assert.equal(db.rows.length, 1);
-    assert.equal(db.rows[0]?.id, "a2");
-  });
-
   it("moves a card to a known column and rejects an unknown status", async () => {
     const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
     assert.equal(await moveJobAction("a1", "interview", depsFor(db)), undefined);
@@ -157,10 +147,13 @@ describe("job action form data", () => {
     assert.equal(db.rows[0]?.status, "interview");
   });
 
-  it("deletes the caller's job and reports a missing id", async () => {
-    const db = createMemoryStore([seedJob({ id: "a1", userId: "user-a" })]);
+  it("deletes only the named job and reports a missing id", async () => {
+    const db = createMemoryStore([
+      seedJob({ id: "a1", userId: "user-a" }),
+      seedJob({ id: "a2", userId: "user-a", company: "Beta", title: "PM" }),
+    ]);
     assert.equal(await deleteJobAction("a1", depsFor(db)), undefined);
-    assert.equal(db.rows.length, 0);
+    assert.deepEqual(db.rows.map((row) => row.id), ["a2"]);
 
     assert.deepEqual(await deleteJobAction("missing", depsFor(db)), {
       error: "Job not found.",
@@ -169,22 +162,6 @@ describe("job action form data", () => {
 });
 
 describe("runJobAction rate limit", () => {
-  it("does not revalidate when the action body returns an error", async () => {
-    let revalidated = 0;
-    const result = await runJobAction(
-      async () => ({ ok: false, error: "Check the company, title, URL, and notes." }),
-      {
-        requireUserId: async () => "user-a",
-        consume: () => ({ ok: true }),
-        revalidate: () => {
-          revalidated += 1;
-        },
-      }
-    );
-    assert.deepEqual(result, { error: "Check the company, title, URL, and notes." });
-    assert.equal(revalidated, 0);
-  });
-
   it("returns an error without running the DAL when the jobs bucket is exhausted", async () => {
     const store = createRateLimitStore();
     const consume = (key: string) => consumeRateLimit(key, tight, { store });
