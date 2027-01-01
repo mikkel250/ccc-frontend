@@ -1,0 +1,3 @@
+# Default rules, no exceptions. See docs/test/security-scans.md.
+[extend]
+useDefault = true

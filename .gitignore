@@ -37,6 +37,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# Local private material
+/secrets/
+
 # env files — keep only the documented example
 .env*
 !.env.example

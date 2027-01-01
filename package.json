@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
     "test": "tsx --test tests/**/*.test.ts",
-    "test:db": "tsx --test tests/*.integration.ts"
+    "test:db": "tsx --test tests/*.integration.ts",
+    "security": "bash scripts/security/scan.sh",
+    "security:selftest": "bash scripts/security/selftest.sh"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

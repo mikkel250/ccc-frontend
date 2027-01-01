@@ -50,3 +50,24 @@ describe("package scripts", () => {
     assert.equal(pkg.scripts?.typecheck, "tsc --noEmit");
   });
 });
+
+describe("Security workflow", () => {
+  it("runs all five pinned scanners and the self-test on PRs, main and a schedule", () => {
+    const yaml = read(".github/workflows/security.yml");
+    assert.match(yaml, /\bpull_request:/);
+    assert.match(yaml, /push:\s+branches:\s+- main/);
+    assert.match(yaml, /schedule:\s+(?:#[^\n]+\s+)?- cron:/);
+    assert.match(yaml, /permissions:\s+contents: read/);
+    assert.match(yaml, /persist-credentials: false/);
+    assert.match(yaml, /fail-fast: false/);
+    assert.match(yaml, /scanner: \[shellcheck, gitleaks, trivy, semgrep, zizmor, selftest\]/);
+    assert.match(yaml, /fetch-depth: .*'gitleaks'.*'selftest'.*'0'/);
+    for (const action of ["checkout", "setup-node", "setup-python"]) {
+      assert.match(yaml, new RegExp(`uses: actions/${action}@[0-9a-f]{40}\\b`));
+    }
+    assert.match(yaml, /run: bash scripts\/security\/install-tools\.sh/);
+    assert.match(yaml, /run: npm run --silent security -- "\$SCANNER"/);
+    assert.match(yaml, /run: npm run --silent security:selftest/);
+    assert.doesNotMatch(yaml, /\$\{\{\s*secrets\.|continue-on-error: true/);
+  });
+});

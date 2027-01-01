@@ -101,7 +101,10 @@ describe("formatSafeLog", () => {
   });
 
   it("redacts nested sensitive keys and Bearer / JWT / env secret substrings", () => {
-    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.signature";
+    // Build an invented JWT-shaped value without checking in a token literal.
+    const jwt = [{ alg: "HS256" }, { sub: "test-user" }, "test-signature"]
+      .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+      .join(".");
     const line = formatSafeLog(
       {
         level: "warn",
